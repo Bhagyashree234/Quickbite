@@ -9,5 +9,5 @@ resources:
   - network-policy.yaml
 images:
   - name: quickbite
-    newName: public.ecr.aws/REPLACE_ME/quickbite
+    newName: public.ecr.aws/x2q6n1s9/quickbite
     newTag: latest
