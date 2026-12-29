@@ -1,0 +1,122 @@
+name: QuickBite CI and GitOps CD
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'deploy/**'
+      - 'README.md'
+      - 'docs/**'
+permissions:
+  contents: read
+jobs:
+  quality-security:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # Gitleaks lists pull request commits
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0} # Gitleaks scans commit history
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', cache: 'pip'}
+      - run: pip install -r requirements-dev.txt
+      - name: Ruff lint
+        run: ruff check app tests
+      - name: Unit and integration tests
+        run: pytest --junitxml=junit.xml
+      - name: Bandit SAST
+        run: bandit -r app -ll
+      - name: Dependency vulnerability audit
+        run: pip-audit -r requirements.txt
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+      - name: Semgrep SAST
+        run: pipx run semgrep==1.190.0 scan --config p/python --metrics=off --error app
+      - name: Checkov Kubernetes/IaC scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: deploy
+          framework: kubernetes
+          soft_fail: false
+      - name: Hadolint Dockerfile scan
+        uses: hadolint/hadolint-action@v3.1.0
+        with: {dockerfile: Dockerfile}
+      - name: Build local image
+        run: docker build -t quickbite:${{ github.sha }} .
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: quickbite:${{ github.sha }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true # base-image CVEs without a Debian fix cannot be remediated here
+          severity: CRITICAL,HIGH
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          image: quickbite:${{ github.sha }}
+          artifact-name: quickbite-sbom.spdx.json
+          output-file: ./quickbite-sbom.spdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-and-sbom-reports
+          path: |
+            junit.xml
+            quickbite-sbom.spdx.json
+  publish-and-update-gitops:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: quality-security
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-gitops
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_GITHUB_ACTIONS_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Login to Amazon ECR Public
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+        with:
+          registry-type: public
+      - name: Build and push immutable image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          ECR_ALIAS: ${{ vars.ECR_PUBLIC_ALIAS }}
+        run: |
+          IMAGE="$REGISTRY/$ECR_ALIAS/quickbite:${GITHUB_SHA}"
+          docker build --pull -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+      - name: Update GitOps image reference
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_PUBLIC_ALIAS }}/quickbite:${{ github.sha }}
+        run: |
+          # main may have moved (an earlier deploy commit) since this run started
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
+          IMAGE_NAME="${IMAGE%:*}"
+          sed -i "s|newName: .*|newName: ${IMAGE_NAME}|" deploy/app/kustomization.yaml
+          sed -i "s|newTag: .*|newTag: ${GITHUB_SHA}|" deploy/app/kustomization.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deploy/app/kustomization.yaml
+          git diff --cached --quiet || (git commit -m "chore(gitops): deploy ${GITHUB_SHA}" && git push origin main)

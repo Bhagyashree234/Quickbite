@@ -1,0 +1,13 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: quickbite-restrict-ingress
+  namespace: quickbite
+spec:
+  podSelector: {matchLabels: {app: quickbite}}
+  policyTypes: [Ingress]
+  ingress:
+    # NodePort clients keep their external source IP, so a namespaceSelector would block them.
+    # Restrict who can reach NodePort 30080 in the EC2 security group.
+    - ports:
+        - {protocol: TCP, port: 8000}

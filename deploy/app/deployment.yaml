@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickbite
+  namespace: quickbite
+  annotations:
+    checkov.io/skip1: CKV_K8S_43=Image is pinned to an immutable Git SHA tag by the GitOps workflow
+spec:
+  replicas: 1
+  strategy: {type: Recreate} # SQLite: never run two pods against the same database file
+  selector:
+    matchLabels: {app: quickbite}
+  template:
+    metadata:
+      labels: {app: quickbite}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: "8000"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: quickbite
+          image: quickbite:0.1.0
+          imagePullPolicy: Always
+          ports:
+            - {name: http, containerPort: 8000}
+          env:
+            - {name: DATABASE_PATH, value: /data/quickbite.db}
+            - {name: APP_VERSION, value: gitops-managed}
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            initialDelaySeconds: 8
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: quickbite-data}
+        - name: tmp
+          emptyDir: {}
