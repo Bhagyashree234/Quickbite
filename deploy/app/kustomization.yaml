@@ -10,4 +10,4 @@ resources:
 images:
   - name: quickbite
     newName: public.ecr.aws/x2q6n1s9/quickbite
-    newTag: latest
+    newTag: b02143d01d80630d35748f3fe3fcb3b4ecf85f46
