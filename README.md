@@ -118,15 +118,3 @@ Attach an EC2 instance profile with `CloudWatchAgentServerPolicy` to the K3s hos
 - PR and main pipeline gates: Ruff, pytest, Bandit, pip-audit, Gitleaks, Semgrep, Checkov, Hadolint, Trivy filesystem/image scan, SPDX SBOM. HIGH/CRITICAL Trivy findings fail the build (image scan: only findings that have a fix available).
 - Immutable image tags based on commit SHA; GitOps-only cluster reconciliation; AWS OIDC.
 
-## Demo flow (3–5 minutes)
-
-1. Open QuickBite, search/filter restaurants, open a menu and add an item to the cart.
-2. Place a demo order and show the order confirmation/tracking page.
-3. Open `/admin` and show the order in the operations dashboard.
-4. Open `/docs`, `/api/health` and `/metrics`.
-5. Push a small UI or API change; show GitHub Actions security/test gates, ECR image SHA, GitOps commit and Argo CD Synced/Healthy.
-6. Show Prometheus metrics/Grafana and CloudWatch host metrics/log group.
-
-## Important demo limitations
-
-This is an interview/demo application, not a production food-commerce platform. Checkout is simulated (no payment gateway), there is no authentication/authorization on the demo admin/status APIs, SQLite is single-writer/single-replica, and image assets are served from Unsplash URLs. Before production: add user/admin auth, CSRF protection and rate limiting, real payment integration, secrets management, backups, TLS/Ingress, durable monitoring storage, image provenance/signing, pinned action SHAs, dependency update automation and stronger network policies.
